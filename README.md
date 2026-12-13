@@ -53,8 +53,9 @@ Nerdbank.GitVersioning can calculate the package version during the build.
 
 ## .NET test workflow
 
-The reusable `.github/workflows/dotnet-tests.yml` workflow discovers every
-`*Tests.csproj` and runs the projects concurrently through a dynamic matrix.
+The reusable `.github/workflows/dotnet-tests.yml` workflow searches `tests/`
+recursively for `*Tests.csproj` by default. It runs the discovered projects
+concurrently through a dynamic matrix.
 Matrix fail-fast is disabled, so every discovered test project runs even when
 another project fails.
 
@@ -68,6 +69,12 @@ coverage.
 The consuming repository can configure:
 
 - `PROJECT_FOLDER` for repositories whose solution is not at the root;
+- `TEST_PROJECTS_FOLDER` for the directory to search relative to `PROJECT_FOLDER`
+  (the repository root when unset). An unset or empty value defaults to `tests`.
+  Use `Tests` for a capitalized directory, `qa/integration` for a custom path, or
+  `.` to restore the previous search across the entire project directory.
+  Discovery fails if the directory is missing, is outside the project directory,
+  or contains no matching projects.
 - `COVERAGE_EXCLUDED_TEST_PROJECTS` as space-separated glob patterns for test
   projects that cannot run with coverage instrumentation;
 - `COVERAGE_ASSEMBLY_FILTERS` for ReportGenerator assembly filtering;
@@ -77,6 +84,10 @@ The consuming repository can configure:
   whole-solution restore. Matching projects restore the solution; other projects
   restore only their project and its references. When unset or empty, it defaults
   to `*`, preserving solution restore for every project.
+
+Project paths in the matrix, restore globs and coverage exclusions stay relative
+to `PROJECT_FOLDER`, including the leading `./`. For example, a project under
+`tests/Orders` still matches `./tests/Orders/*Tests.csproj`.
 
 Projects matched by `COVERAGE_EXCLUDED_TEST_PROJECTS` still run and publish
 TRX results; only their coverage instrumentation is disabled.
