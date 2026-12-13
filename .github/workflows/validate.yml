@@ -29,6 +29,37 @@ jobs:
           patterns: |
             :(glob).github/actions/*/action.yml
 
+      - name: Check .NET test project discovery
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          yq -er '.jobs.discover.steps[] | select(.id == "discover") | .run' \
+            .github/workflows/dotnet-tests.yml > "$work/discover.sh"
+          cd "$work"
+          mkdir -p src tests/nested "custom tests" empty
+          touch src/ArchitectureTests.csproj tests/UnitTests.csproj \
+            tests/nested/IntegrationTests.csproj "custom tests/OtherTests.csproj"
+
+          export GITHUB_OUTPUT="$work/output" GITHUB_STEP_SUMMARY="$work/summary"
+          export COVERAGE_EXCLUDED_TEST_PROJECTS='./tests/nested/*Tests.csproj'
+          discover_projects() {
+            TEST_PROJECTS_FOLDER="$1" bash discover.sh
+            sed -n 's/^matrix=//p' "$GITHUB_OUTPUT" | jq -e "$2"
+            : > "$GITHUB_OUTPUT"
+          }
+
+          discover_projects tests '.include | map([.project, .collectCoverage]) == [
+            ["./tests/UnitTests.csproj", true], ["./tests/nested/IntegrationTests.csproj", false]]'
+          discover_projects './custom tests/' '.include | map(.project) == ["./custom tests/OtherTests.csproj"]'
+          discover_projects . '.include | length == 4'
+          for folder in missing empty ..; do
+            if TEST_PROJECTS_FOLDER="$folder" bash discover.sh > "$work/error"; then
+              echo "::error::Unexpected discovery success for $folder"
+              exit 1
+            fi
+            grep -q '^::error::' "$work/error"
+          done
+
   helm:
     runs-on: ubuntu-latest
     steps:

@@ -36,11 +36,26 @@ jobs:
         id: discover
         working-directory: ${{ vars.PROJECT_FOLDER }}
         env:
+          TEST_PROJECTS_FOLDER: ${{ vars.TEST_PROJECTS_FOLDER || 'tests' }}
           COVERAGE_EXCLUDED_TEST_PROJECTS: ${{ vars.COVERAGE_EXCLUDED_TEST_PROJECTS }}
         run: |
           set -euo pipefail
 
-          mapfile -t TEST_PROJECTS < <(find . -name '*Tests.csproj' | sort)
+          if [[ "$TEST_PROJECTS_FOLDER" == /* || ! -d "$TEST_PROJECTS_FOLDER" ]]; then
+            echo "::error::TEST_PROJECTS_FOLDER must name an existing relative directory. Got '$TEST_PROJECTS_FOLDER'."
+            exit 1
+          fi
+
+          TEST_ROOT="$(realpath -e --relative-to=. -- "$TEST_PROJECTS_FOLDER")"
+          if [[ "$TEST_ROOT" == .. || "$TEST_ROOT" == ../* ]]; then
+            echo "::error::TEST_PROJECTS_FOLDER must stay within the project directory."
+            exit 1
+          fi
+          if [[ "$TEST_ROOT" != . ]]; then
+            TEST_ROOT="./$TEST_ROOT"
+          fi
+
+          mapfile -d '' -t TEST_PROJECTS < <(find "$TEST_ROOT" -type f -name '*Tests.csproj' -print0 | sort -z)
 
           COVERAGE_EXCLUDED_PATTERNS=()
           if [[ -n "$COVERAGE_EXCLUDED_TEST_PROJECTS" ]]; then
@@ -49,12 +64,12 @@ jobs:
 
           mapfile -d '' -t COVERAGE_EXCLUDED_PROJECTS < <(
             for PATTERN in "${COVERAGE_EXCLUDED_PATTERNS[@]}"; do
-              find . -type f -name '*Tests.csproj' -path "$PATTERN" -print0
+              find "$TEST_ROOT" -type f -name '*Tests.csproj' -path "$PATTERN" -print0
             done | sort -zu
           )
 
           if [ "${#TEST_PROJECTS[@]}" -eq 0 ]; then
-            echo "::error::No test projects matching *Tests.csproj were found"
+            echo "::error::No test projects matching *Tests.csproj were found under '$TEST_ROOT'."
             exit 1
           fi
 
