@@ -4,6 +4,11 @@ on:
       project-key:
         required: true
         type: string
+      use-wireguard:
+        description: Reach SonarQube through WireGuard on the runner
+        type: boolean
+        default: false
+        required: false
       exclusions:
         required: false
         type: string
@@ -22,6 +27,9 @@ on:
     secrets:
       sonar-token:
         required: true
+      wireguard-config:
+        description: wg-quick profile for the SonarQube runner
+        required: false
       registry-user:
         required: true
       registry-token:
@@ -80,16 +88,64 @@ jobs:
           restore-keys: |
             nuget-${{ runner.os }}-
 
+      - name: Connect to SonarQube through WireGuard
+        if: ${{ inputs.use-wireguard }}
+        env:
+          WIREGUARD_CONFIG: ${{ secrets.wireguard-config }}
+        run: |
+          set -euo pipefail
+
+          if [[ -z "$WIREGUARD_CONFIG" ]]; then
+            echo "::error::wireguard-config is required when use-wireguard is enabled"
+            exit 1
+          fi
+
+          if ! command -v wg-quick >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends wireguard-tools
+          fi
+
+          sudo install -d -m 700 /etc/wireguard
+          printf '%s\n' "$WIREGUARD_CONFIG" | tr -d '\r' | \
+            sudo install -m 600 /dev/stdin /etc/wireguard/wg-sonar.conf
+
+          if ! sudo wg-quick up wg-sonar >/dev/null 2>&1; then
+            echo "::error::Could not start the SonarQube WireGuard tunnel"
+            exit 1
+          fi
+
       - name: Resolve SonarQube server version
         id: sonar-server
         env:
           SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL }}
+          USE_WIREGUARD: ${{ inputs.use-wireguard }}
         run: |
           set -euo pipefail
 
           if [[ -z "$SONAR_HOST_URL" ]]; then
             echo "::error::SONAR_HOST_URL variable is required"
             exit 1
+          fi
+
+          curl_options=()
+          if [[ "$USE_WIREGUARD" == "true" ]]; then
+            python3 - <<'PY'
+          import json, os, socket, subprocess
+          from urllib.parse import urlsplit
+
+          try:
+              url = urlsplit(os.environ['SONAR_HOST_URL'])
+              if url.scheme != 'https' or not url.hostname or url.username is not None:
+                  raise SystemExit('::error::WireGuard mode needs an HTTPS SonarQube URL')
+              addresses = {entry[4][0] for entry in socket.getaddrinfo(url.hostname, url.port or 443, type=socket.SOCK_STREAM)}
+              for address in addresses:
+                  route = subprocess.check_output(['ip', '-j', 'route', 'get', address], stderr=subprocess.DEVNULL)
+                  if json.loads(route)[0].get('dev') != 'wg-sonar':
+                      raise SystemExit('::error::A SonarQube address does not route through WireGuard')
+          except (OSError, ValueError, subprocess.CalledProcessError):
+              raise SystemExit('::error::Could not resolve the SonarQube address or its WireGuard route')
+          PY
+            curl_options+=(--interface 'if!wg-sonar' --noproxy '*')
           fi
 
           server_version="$(
@@ -101,6 +157,7 @@ jobs:
               --retry-all-errors \
               --connect-timeout 10 \
               --max-time 30 \
+              "${curl_options[@]}" -- \
               "${SONAR_HOST_URL%/}/api/server/version"
           )"
 
@@ -214,3 +271,17 @@ jobs:
           dotnet sonarscanner begin "${SONAR_ARGS[@]}"
           dotnet build --configuration Release --no-restore
           dotnet sonarscanner end "/d:sonar.token=$SONAR_TOKEN"
+
+      - name: Disconnect SonarQube WireGuard tunnel
+        if: ${{ always() && inputs.use-wireguard }}
+        run: |
+          set -euo pipefail
+
+          if sudo test -f /etc/wireguard/wg-sonar.conf; then
+            if ip link show dev wg-sonar >/dev/null 2>&1 && ! sudo wg-quick down wg-sonar >/dev/null 2>&1; then
+              sudo rm -f -- /etc/wireguard/wg-sonar.conf
+              echo "::error::Could not shut down the SonarQube WireGuard tunnel"
+              exit 1
+            fi
+            sudo rm -f -- /etc/wireguard/wg-sonar.conf
+          fi
