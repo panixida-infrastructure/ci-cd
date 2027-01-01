@@ -199,8 +199,8 @@ The consuming repository must configure:
 Use the optional `exclusions` input to replace the default SonarQube
 exclusions.
 
-Set `sonar-url` to override `SONAR_HOST_URL` for one caller. To reach a private
-SonarQube, set `use-wireguard: true` and pass `wireguard-config` as a GitHub
-Actions secret. Use a split-tunnel `wg-quick` profile that routes the SonarQube
-HTTPS address and configures private DNS for that hostname if needed. Use a
-separate peer for each concurrent runner, or serialize jobs that share a peer.
+To reach a private SonarQube, set `use-wireguard: true` and pass
+`wireguard-config` as a GitHub Actions secret. Use a split-tunnel `wg-quick`
+profile that routes the SonarQube HTTPS address and configures private DNS for
+that hostname if needed. Use a separate peer for each concurrent runner, or
+serialize jobs that share a peer.
