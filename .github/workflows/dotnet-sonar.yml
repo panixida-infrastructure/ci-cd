@@ -41,6 +41,9 @@ permissions:
 jobs:
   run:
     runs-on: ubuntu-latest
+    concurrency:
+      group: ${{ inputs.use-wireguard && 'sonar-wireguard' || format('sonar-{0}', github.run_id) }}
+      queue: max
     steps:
       - uses: actions/checkout@v7
         with:
